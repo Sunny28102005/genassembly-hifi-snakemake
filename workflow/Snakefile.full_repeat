@@ -1,0 +1,131 @@
+# Explicit target: results/full_repeat.complete
+include: 'Snakefile.repeat'
+
+FULL = 'results/full_repeat'
+IPR = '/home/vinhbio/anpv/tools/interproscan6'
+
+rule full_repeat_target:
+    default_target: True
+    input:
+        'results/nanoplot/NanoStats.txt',
+        'results/quast_purge/report.txt',
+        FULL + '/busco_genome.done',
+        FULL + '/busco_protein.done',
+        FULL + '/final/galba.longest.eggnog.gff3',
+        FULL + '/final/galba.longest.cds.fa',
+        FULL + '/final/cds_protein_check.tsv',
+        FULL + '/swissprot/swissprot_hits.tsv',
+        FULL + '/interpro/results/galba_rm_interpro_multi.tsv'
+    output: 'results/full_repeat.complete'
+    shell: 'touch {output:q}'
+
+rule full_wrap:
+    input: 'results/purge/purged.fa'
+    output: FULL + '/purged.wrapped.fa'
+    resources: mem_mb=16000, runtime=240, slurm_partition='normal', slurm_account='vip'
+    shell: 'mkdir -p results/full_repeat; python workflow/scripts/wrap_fasta_full.py {input:q} {output:q}; test -s {output:q}'
+
+rule full_busco_genome:
+    input: genome=FULL + '/purged.wrapped.fa', lineage=config['busco_lineage']
+    output: FULL + '/busco_genome.done'
+    threads: 16
+    resources: mem_mb=100000, runtime=10080, slurm_partition='normal', slurm_account='vip'
+    shell: 'source {CONDA:q}; conda activate busco_env; export BUSCO_DOWNLOAD_PATH=/home/vinhbio/busco_downloads; mkdir -p results/full_repeat/busco_genome; busco -i {input.genome:q} -l {input.lineage:q} -m genome -c {threads} -o genome --out_path results/full_repeat/busco_genome --offline --opt-out-run-stats; test -s results/full_repeat/busco_genome/genome/short_summary.specific.sauropsida_odb12.2.genome.txt && touch {output:q}'
+
+rule full_galba:
+    input: genome='results/repeatmasker_classified/purged.fa.masked', protein=config['reference_protein'], sif=config['galba_sif'], template=config['augustus_config_template']
+    output: FULL + '/galba/galba.gff3'
+    threads: 32
+    resources: mem_mb=100000, runtime=10080, slurm_partition='bigmem', slurm_account='vip'
+    shell:
+        r'''
+        mkdir -p results/full_repeat/galba
+        mkdir -p results/full_repeat/galba_attempts
+        work=$(mktemp -d "$(realpath results/full_repeat/galba_attempts)/run.XXXXXXXX")
+        cp -a {input.template:q} "$work/augustus_config"
+        genome=$(realpath {input.genome:q})
+        protein=$(realpath {input.protein:q})
+        singularity exec -B "$(pwd -P):$(pwd -P)" -B /home/vinhbio/anpv:/home/vinhbio/anpv -B /work/backup/home/vinhbio:/work/backup/home/vinhbio -B "$work/augustus_config:/augustus_config" {input.sif:q} galba.pl --AUGUSTUS_CONFIG_PATH=/augustus_config --genome="$genome" --prot_seq="$protein" --species=cyrto_full_repeat --workingdir="$work/galba_work" --threads={threads} --gff3
+        test -s "$work/galba_work/galba.gff3"
+        cp "$work/galba_work/galba.gff3" {output:q}
+        '''
+
+rule full_proteins:
+    input: gff=FULL + '/galba/galba.gff3', genome='results/purge/purged.fa'
+    output: FULL + '/proteins/all.fa'
+    resources: mem_mb=16000, runtime=720, slurm_partition='normal', slurm_account='vip'
+    shell: 'source {CONDA:q}; conda activate assembly; mkdir -p results/full_repeat/proteins; gffread {input.gff:q} -g {input.genome:q} -y {output:q}; test -s {output:q}'
+
+rule full_longest:
+    input: gff=FULL + '/galba/galba.gff3', pep=FULL + '/proteins/all.fa', selector=config['selector']
+    output: FULL + '/proteins/longest.fa'
+    resources: mem_mb=8000, runtime=120, slurm_partition='normal', slurm_account='vip'
+    shell: 'source {CONDA:q}; conda activate assembly; python {input.selector:q} {input.gff:q} {input.pep:q} {output:q}; test -s {output:q}'
+
+rule full_busco_protein:
+    input: pep=FULL + '/proteins/longest.search.fa', lineage=config['busco_lineage']
+    output: FULL + '/busco_protein.done'
+    threads: 16
+    resources: mem_mb=100000, runtime=10080, slurm_partition='normal', slurm_account='vip'
+    shell: 'source {CONDA:q}; conda activate busco_env; export BUSCO_DOWNLOAD_PATH=/home/vinhbio/busco_downloads; mkdir -p results/full_repeat/busco_protein; busco -i {input.pep:q} -l {input.lineage:q} -m proteins -c {threads} -o protein --out_path results/full_repeat/busco_protein --offline --opt-out-run-stats; test -s results/full_repeat/busco_protein/protein/short_summary.specific.sauropsida_odb12.2.protein.txt && touch {output:q}'
+
+rule full_eggnog:
+    input: FULL + '/proteins/longest.search.fa'
+    output: FULL + '/eggnog/galba.emapper.annotations'
+    params: db=config['eggnog_data']
+    threads: 16
+    resources: mem_mb=100000, runtime=10080, slurm_partition='normal', slurm_account='vip'
+    shell: 'source {CONDA:q}; conda activate eggnog_env; mkdir -p results/full_repeat/eggnog; emapper.py -i {input:q} --itype proteins -m diamond --cpu {threads} --data_dir {params.db:q} --output_dir results/full_repeat/eggnog -o galba; test -s {output:q}'
+
+rule full_swissprot:
+    input: pep=FULL + '/proteins/longest.search.fa', db='/home/vinhbio/anpv/db/SwissProt/swissprot.dmnd'
+    output: FULL + '/swissprot/swissprot_hits.tsv'
+    threads: 16
+    resources: mem_mb=64000, runtime=2880, slurm_partition='normal', slurm_account='vip'
+    shell: 'source {CONDA:q}; conda activate diamond; mkdir -p results/full_repeat/swissprot; diamond blastp --query {input.pep:q} --db {input.db:q} --out {output:q} --threads {threads} --evalue 1e-5 --max-target-seqs 5 --outfmt 6 qseqid sseqid pident length qlen slen qstart qend sstart send evalue bitscore stitle; test -s {output:q}'
+
+rule full_gff:
+    input: pep=FULL + '/proteins/longest.fa', ann=FULL + '/eggnog/galba.emapper.annotations', gff=FULL + '/galba/galba.gff3', builder=config['gff_builder']
+    output: FULL + '/final/galba.longest.eggnog.gff3'
+    resources: mem_mb=8000, runtime=120, slurm_partition='normal', slurm_account='vip'
+    shell: 'source {CONDA:q}; conda activate assembly; mkdir -p results/full_repeat/final; python {input.builder:q} {input.pep:q} {input.ann:q} {input.gff:q} {output:q}; test -s {output:q}'
+
+rule full_cds:
+    input: gff=FULL + '/final/galba.longest.eggnog.gff3', genome='results/purge/purged.fa'
+    output: FULL + '/final/galba.longest.cds.fa'
+    resources: mem_mb=16000, runtime=240, slurm_partition='normal', slurm_account='vip'
+    shell: 'source {CONDA:q}; conda activate assembly; gffread {input.gff:q} -g {input.genome:q} -x {output:q}; test -s {output:q}'
+
+rule full_check:
+    input: cds=FULL + '/final/galba.longest.cds.fa', pep=FULL + '/proteins/longest.fa', checker=config['cds_checker']
+    output: FULL + '/final/cds_protein_check.tsv'
+    resources: mem_mb=8000, runtime=120, slurm_partition='normal', slurm_account='vip'
+    shell: 'source {CONDA:q}; conda activate assembly; python {input.checker:q} {input.cds:q} {input.pep:q} {output:q}'
+
+rule full_interpro:
+    input: pep=FULL + '/proteins/longest.search.fa', nf=IPR + '/nextflow_25.10.4/nextflow-25.10.4-dist', datadir='/home/vinhbio/anpv/db/interproscan6/data_110'
+    output: FULL + '/interpro/results/galba_rm_interpro_multi.tsv'
+    threads: 1
+    resources: mem_mb=24000, runtime=10080, slurm_partition='long', slurm_account='vip'
+    shell:
+        r'''
+        run=$(realpath -m results/full_repeat/interpro)
+        protein=$(realpath {input.pep:q})
+        export NXF_HOME=$(realpath {IPR:q}/nxf_home)
+        export NXF_SYNTAX_PARSER=v2 NXF_DISABLE_CHECK_LATEST=true
+        export IPR6_CACHE={IPR:q}/apptainer_cache
+        export APPTAINER_CACHEDIR="$IPR6_CACHE/runtime"
+        mkdir -p "$run/work" "$run/results" "$APPTAINER_CACHEDIR"
+        printf "includeConfig '%s/nextflow.config'\n" "$NXF_HOME/assets/ebi-pf-team/interproscan6" > "$run/cluster.config"
+        printf "process {{ queue = 'normal'; clusterOptions = '--account=vip' }}\nexecutor.queueSize = 2\napptainer.cacheDir = System.getenv('IPR6_CACHE')\napptainer.autoMounts = true\n" >> "$run/cluster.config"
+        cd "$run"
+        {input.nf:q} -C "$run/cluster.config" run "$NXF_HOME/assets/ebi-pf-team/interproscan6" -profile apptainer,slurm -w "$run/work" -resume --input "$protein" --datadir {input.datadir:q} --outdir "$run/results" --outprefix galba_rm_interpro_multi --interpro 110.0 --skip-interpro-version-check --applications 'AntiFam,CATH-Gene3D,CATH-FunFam,CDD,COILS,HAMAP,MobiDB-lite,NCBIFAM,PANTHER,Pfam,PIRSF,PIRSR,PRINTS,PROSITE-patterns,PROSITE-profiles,SFLD,SMART,SUPERFAMILY' --formats tsv --goterms --pathways --no-matches-api --cpus 2
+        test -s "$run/results/galba_rm_interpro_multi.tsv"
+        '''
+
+rule full_normalize_proteins:
+    input: FULL + '/proteins/longest.fa'
+    output: fasta=FULL + '/proteins/longest.search.fa', audit=FULL + '/proteins/normalization.tsv'
+    resources: mem_mb=4000, runtime=120, slurm_partition='normal', slurm_account='vip'
+    shell: 'python workflow/scripts/normalize_proteins_full.py {input:q} {output.fasta:q} {output.audit:q}'
+

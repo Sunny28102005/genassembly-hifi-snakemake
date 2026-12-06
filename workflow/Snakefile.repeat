@@ -1,0 +1,73 @@
+# Run from the project root. The included original workflow supplies the
+# Hifiasm and purge_dups rules when results/purge/purged.fa does not exist.
+include: 'Snakefile'
+configfile: 'config/repeat.yaml'
+
+rule repeat_target:
+    input:
+        'results/repeatmasker_classified/purged.fa.masked',
+        'results/repeatmasker_classified/purged.fa.out',
+        'results/repeatmasker_classified/purged.fa.tbl',
+        'results/repeatclassifier/consensi.fa.classified'
+
+if config.get('repeat_existing_consensi'):
+    rule repeat_consensi_existing:
+        input: config['repeat_existing_consensi']
+        output: 'results/repeatmodeler/consensi.fa'
+        resources: mem_mb=4000, runtime=120, slurm_partition='normal', slurm_account='vip'
+        shell: 'mkdir -p results/repeatmodeler; cp {input:q} {output:q}; test -s {output:q}'
+else:
+    rule repeatmodeler:
+        input: genome='results/purge/purged.fa'
+        output: 'results/repeatmodeler/consensi.fa'
+        threads: 32
+        resources: mem_mb=100000, runtime=20160, slurm_partition='long', slurm_account='vip'
+        shell:
+            r'''
+            source {CONDA:q}; conda activate {config[repeatmodeler_env]:q}
+            mkdir -p results/repeatmodeler/work
+            genome=$(realpath {input.genome:q})
+            dest=$(realpath -m {output:q})
+            work=$(mktemp -d "$(pwd -P)/results/repeatmodeler/work/run.XXXXXXXX")
+            cd "$work"
+            export BLAST_USAGE_REPORT=false
+            BuildDatabase -name cyrto "$genome"
+            RepeatModeler -database cyrto -threads {threads}
+            test -s cyrto-families.fa
+            cp cyrto-families.fa "$dest"
+            '''
+
+rule repeatclassifier:
+    input:
+        library='results/repeatmodeler/consensi.fa',
+        famdb=config['repeat_famdb']
+    output: 'results/repeatclassifier/consensi.fa.classified'
+    threads: 16
+    resources: mem_mb=100000, runtime=10080, slurm_partition='normal', slurm_account='vip'
+    shell:
+        r'''
+        source {CONDA:q}; conda activate {config[repeatmodeler_env]:q}
+        mkdir -p results/repeatclassifier
+        cp {input.library:q} results/repeatclassifier/consensi.fa
+        RepeatClassifier -famdb_dir {input.famdb:q} -threads {threads} -consensi results/repeatclassifier/consensi.fa
+        test -s {output:q}
+        '''
+
+rule repeatmasker_classified:
+    input:
+        genome='results/purge/purged.fa',
+        library='results/repeatclassifier/consensi.fa.classified'
+    output:
+        masked='results/repeatmasker_classified/purged.fa.masked',
+        out='results/repeatmasker_classified/purged.fa.out',
+        table='results/repeatmasker_classified/purged.fa.tbl'
+    threads: 32
+    resources: mem_mb=100000, runtime=10080, slurm_partition='normal', slurm_account='vip'
+    params: jobs=config['repeatmasker_parallel_jobs']
+    shell:
+        r'''
+        source {CONDA:q}; conda activate {config[repeatmasker_env]:q}
+        mkdir -p results/repeatmasker_classified
+        RepeatMasker -pa {params.jobs} -xsmall -lib {input.library:q} -dir results/repeatmasker_classified {input.genome:q}
+        test -s {output.masked:q}; test -s {output.out:q}; test -s {output.table:q}
+        '''

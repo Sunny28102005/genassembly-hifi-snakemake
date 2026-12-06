@@ -1,0 +1,134 @@
+configfile: 'config/config.yaml'
+
+shell.executable('/bin/bash')
+SAMPLE = config['sample']
+CONDA = config['conda_base'] + '/etc/profile.d/conda.sh'
+
+rule all:
+    input:
+        'results/nanoplot/NanoStats.txt',
+        'results/hifiasm/primary.fa',
+        'results/purge/purged.fa',
+        'results/windowmasker/softmasked.fa',
+        'results/quast_purge/report.txt',
+        'results/busco_purge/short_summary.specific.sauropsida_odb12.2.busco_purge.txt',
+        'results/genomescope/summary.txt',
+        'results/galba/galba.gff3',
+        'results/gemoma/final_annotation.gff',
+        'results/busco_proteins/short_summary.specific.sauropsida_odb12.2.busco_proteins.txt',
+        'results/eggnog/galba_longest.emapper.annotations',
+        'results/final/galba.longest.eggnog.gff3',
+        'results/final/galba.longest.cds.fa',
+        'results/final/cds_protein_check.tsv'
+
+rule nanoplot:
+    input: config['hifi']
+    output: 'results/nanoplot/NanoStats.txt'
+    threads: 8
+    resources: mem_mb=32768, runtime=720, slurm_partition='normal', slurm_account='vip'
+    shell: 'source {CONDA:q}; conda activate p3.11; mkdir -p results/nanoplot; NanoPlot --fastq {input:q} --outdir results/nanoplot --threads {threads} --plots kde dot --legacy hex --format pdf png --loglength --percentqual --N50 --dpi 300; test -s {output:q}'
+
+rule hifiasm:
+    input: config['hifi']
+    output: 'results/hifiasm/primary.fa'
+    threads: 36
+    resources: mem_mb=384000, runtime=10080, slurm_partition='bigmem', slurm_account='vip'
+    params: prefix='results/hifiasm/' + SAMPLE
+    shell: r"""source {CONDA:q}; conda activate p3.11; mkdir -p results/hifiasm; hifiasm -o {params.prefix:q} -t {threads} {input:q}; awk -F '\t' '$1=="S" {{print ">"$2; print $3}}' {params.prefix:q}.bp.p_ctg.gfa > {output:q}; test -s {output:q}"""
+
+rule purge_dups:
+    input: assembly='results/hifiasm/primary.fa', reads=config['hifi']
+    output: 'results/purge/purged.fa'
+    threads: 16
+    resources: mem_mb=100000, runtime=7200, slurm_partition='normal', slurm_account='vip'
+    shell: r"""source {CONDA:q}; conda activate genome-assembly; mkdir -p results/purge; work=$(realpath results/purge); assembly=$(realpath {input.assembly:q}); reads=$(realpath {input.reads:q}); cd "$work"; minimap2 -t {threads} -x map-hifi "$assembly" "$reads" | gzip -c > reads.paf.gz; pbcstat reads.paf.gz; calcuts PB.stat > cutoffs; split_fa "$assembly" > split.fa; minimap2 -t {threads} -x asm5 -DP split.fa split.fa | gzip -c > self.paf.gz; purge_dups -2 -T cutoffs -c PB.base.cov self.paf.gz > dups.bed; get_seqs -e dups.bed "$assembly"; test -s purged.fa"""
+
+rule windowmasker:
+    input: 'results/purge/purged.fa'
+    output: 'results/windowmasker/softmasked.fa'
+    threads: 2
+    resources: mem_mb=32768, runtime=2880, slurm_partition='normal', slurm_account='vip'
+    shell: 'source {CONDA:q}; conda activate genome-assembly; mkdir -p results/windowmasker; windowmasker -in {input:q} -infmt fasta -mk_counts -out results/windowmasker/counts; windowmasker -in {input:q} -infmt fasta -ustat results/windowmasker/counts -outfmt fasta -out {output:q}; test -s {output:q}'
+
+rule quast_purge:
+    input: 'results/purge/purged.fa'
+    output: 'results/quast_purge/report.txt'
+    threads: 16
+    resources: mem_mb=32768, runtime=720, slurm_partition='normal', slurm_account='vip'
+    shell: 'source {CONDA:q}; conda activate quast_env; quast.py {input:q} -t {threads} -o results/quast_purge; test -s {output:q}'
+
+rule busco_purge:
+    input: assembly='results/purge/purged.fa', lineage=config['busco_lineage']
+    output: 'results/busco_purge/short_summary.specific.sauropsida_odb12.2.busco_purge.txt'
+    threads: 16
+    resources: mem_mb=100000, runtime=10080, slurm_partition='normal', slurm_account='vip'
+    shell: 'source {CONDA:q}; conda activate busco_env; export BUSCO_DOWNLOAD_PATH=/home/vinhbio/busco_downloads; mkdir -p results; busco -i {input.assembly:q} -l {input.lineage:q} -m genome -c {threads} -o busco_purge --out_path results --offline --opt-out-run-stats; test -s {output:q}'
+
+rule genomescope_hifi:
+    input: config['hifi']
+    output: 'results/genomescope/summary.txt'
+    threads: 24
+    resources: mem_mb=100000, runtime=7200, slurm_partition='normal', slurm_account='vip'
+    shell: 'source {CONDA:q}; conda activate assembly; mkdir -p results/genomescope_work results/genomescope; meryl k=21 count memory=80 threads={threads} output results/genomescope_work/reads.meryl {input:q}; meryl histogram results/genomescope_work/reads.meryl > results/genomescope_work/k21.histo; conda activate genome-assembly; genomescope2 -i results/genomescope_work/k21.histo -o results/genomescope -k 21 -p 2; test -s {output:q}'
+
+rule galba:
+    input: genome='results/windowmasker/softmasked.fa', protein=config['reference_protein'], sif=config['galba_sif'], template=config['augustus_config_template']
+    output: 'results/galba/galba.gff3'
+    threads: 32
+    resources: mem_mb=100000, runtime=10080, slurm_partition='normal', slurm_account='vip'
+    shell: r"""mkdir -p results; test ! -e results/augustus_config; cp -a {input.template:q} results/augustus_config; work=$(pwd -P); genome=$(realpath {input.genome:q}); singularity exec -B "$work:$work" -B /home/vinhbio/anpv:/home/vinhbio/anpv -B /work/backup/home/vinhbio:/work/backup/home/vinhbio -B "$work/results/augustus_config:/augustus_config" {input.sif:q} galba.pl --AUGUSTUS_CONFIG_PATH=/augustus_config --genome="$genome" --prot_seq={input.protein:q} --species=cyrto_smk_galba --workingdir="$work/results/galba" --threads={threads} --gff3; test -s {output:q}"""
+
+rule gemoma:
+    input: genome='results/purge/purged.fa', refgff=config['reference_gff'], refgenome=config['reference_genome']
+    output: 'results/gemoma/final_annotation.gff'
+    threads: 16
+    resources: mem_mb=100000, runtime=10080, slurm_partition='normal', slurm_account='vip'
+    shell: 'source {CONDA:q}; conda activate assembly; mkdir -p results/gemoma; export _JAVA_OPTIONS=-Xmx64g; GeMoMa GeMoMaPipeline threads={threads} outdir=results/gemoma GeMoMa.Score=ReAlign AnnotationFinalizer.r=NO o=true t={input.genome:q} s=own i=gekko_japonicus a={input.refgff:q} g={input.refgenome:q}; test -s {output:q}'
+
+rule galba_proteins:
+    input: gff='results/galba/galba.gff3', genome='results/purge/purged.fa'
+    output: 'results/proteins/galba.pep.fa'
+    threads: 2
+    resources: mem_mb=16000, runtime=720, slurm_partition='normal', slurm_account='vip'
+    shell: 'source {CONDA:q}; conda activate assembly; mkdir -p results/proteins; gffread {input.gff:q} -g {input.genome:q} -y {output:q}; test -s {output:q}'
+
+rule longest_protein:
+    input: gff='results/galba/galba.gff3', pep='results/proteins/galba.pep.fa', selector=config['selector']
+    output: 'results/proteins/galba.longest.pep.fa'
+    resources: mem_mb=8000, runtime=120, slurm_partition='normal', slurm_account='vip'
+    shell: 'source {CONDA:q}; conda activate assembly; python {input.selector:q} {input.gff:q} {input.pep:q} {output:q}; test -s {output:q}'
+
+rule busco_proteins:
+    input: pep='results/proteins/galba.longest.pep.fa', lineage=config['busco_lineage']
+    output: 'results/busco_proteins/short_summary.specific.sauropsida_odb12.2.busco_proteins.txt'
+    threads: 16
+    resources: mem_mb=100000, runtime=10080, slurm_partition='normal', slurm_account='vip'
+    shell: 'source {CONDA:q}; conda activate busco_env; export BUSCO_DOWNLOAD_PATH=/home/vinhbio/busco_downloads; busco -i {input.pep:q} -l {input.lineage:q} -m proteins -c {threads} -o busco_proteins --out_path results --offline --opt-out-run-stats; test -s {output:q}'
+
+rule eggnog:
+    input: 'results/proteins/galba.longest.pep.fa'
+    output: 'results/eggnog/galba_longest.emapper.annotations'
+    threads: 16
+    resources: mem_mb=100000, runtime=10080, slurm_partition='normal', slurm_account='vip'
+    params: db=config['eggnog_data']
+    shell: 'source {CONDA:q}; conda activate eggnog_env; mkdir -p results/eggnog; emapper.py -i {input:q} --itype proteins -m diamond --cpu {threads} --data_dir {params.db:q} --output_dir results/eggnog -o galba_longest; test -s {output:q}'
+
+rule representative_gff:
+    input: pep='results/proteins/galba.longest.pep.fa', annotations='results/eggnog/galba_longest.emapper.annotations', gff='results/galba/galba.gff3', builder=config['gff_builder']
+    output: 'results/final/galba.longest.eggnog.gff3'
+    resources: mem_mb=8000, runtime=120, slurm_partition='normal', slurm_account='vip'
+    shell: 'source {CONDA:q}; conda activate assembly; mkdir -p results/final; python {input.builder:q} {input.pep:q} {input.annotations:q} {input.gff:q} {output:q}; test -s {output:q}'
+
+rule representative_cds:
+    input: gff='results/final/galba.longest.eggnog.gff3', genome='results/purge/purged.fa'
+    output: 'results/final/galba.longest.cds.fa'
+    threads: 4
+    resources: mem_mb=16000, runtime=240, slurm_partition='normal', slurm_account='vip'
+    shell: 'source {CONDA:q}; conda activate assembly; gffread {input.gff:q} -g {input.genome:q} -x {output:q}; test -s {output:q}'
+
+rule check_cds_proteins:
+    input: cds='results/final/galba.longest.cds.fa', pep='results/proteins/galba.longest.pep.fa', checker=config['cds_checker']
+    output: 'results/final/cds_protein_check.tsv'
+    log: 'logs/check_cds_proteins.log'
+    resources: mem_mb=8000, runtime=120, slurm_partition='normal', slurm_account='vip'
+    shell: 'source {CONDA:q}; conda activate assembly; mkdir -p logs; python {input.checker:q} {input.cds:q} {input.pep:q} {output:q} > {log:q}'
