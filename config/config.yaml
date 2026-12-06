@@ -1,0 +1,13 @@
+sample: cyrtodactylus_gialaiensis
+hifi: /home/vinhbio/nangdiu/cyrtodactylus_gialaiensis/00_raw/PacBio/SRR34844965.fastq.gz
+busco_lineage: /home/vinhbio/busco_downloads/lineages/sauropsida_odb12.2
+conda_base: /home/vinhbio/anpv/tools/miniforge3
+reference_protein: /home/vinhbio/anpv/db/gekko_japonicus/ncbi_dataset/data/GCF_001447785.1/protein.faa
+reference_gff: /home/vinhbio/anpv/db/gekko_japonicus/ncbi_dataset/data/GCF_001447785.1/genomic.gff
+reference_genome: /home/vinhbio/anpv/db/gekko_japonicus/ncbi_dataset/data/GCF_001447785.1/GCF_001447785.1_Gekko_japonicus_V1.1_genomic.fna
+galba_sif: /home/vinhbio/anpv/singularity/galba/galba_1.0.11.sif
+augustus_config_template: /home/vinhbio/anpv/singularity/galba/config
+eggnog_data: /home/vinhbio/anpv/db/eggnog_db
+selector: /home/vinhbio/nangdiu/cyrtodactylus_gialaiensis/06_gene_prediction_galba/scripts/select_longest_galba.py
+gff_builder: /home/vinhbio/nangdiu/cyrtodactylus_gialaiensis/11_functional_annotation_eggnog/scripts/build_representative_gff.py
+cds_checker: /home/vinhbio/nangdiu/cyrtodactylus_gialaiensis/11_functional_annotation_eggnog/scripts/check_cds_proteins.py

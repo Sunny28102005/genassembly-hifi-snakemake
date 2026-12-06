@@ -1,0 +1,9 @@
+# Copy this file together with Snakefile.repeat to the HPC project.
+repeat_famdb: /home/vinhbio/nangdiu/cyrtodactylus_gialaiensis/05b_repeatmodeler_repeatmasker/famdb_v3
+# Default: discover a new library. To reproduce the original library, set this
+# to the absolute path of the original unclassified consensi.fa on the HPC.
+repeat_existing_consensi: '/work/backup/home/vinhbio/nangdiu/cyrto_snakemake/results/repeatmodeler/work/run.tnoc7tqG/RM_136791.MonNov301722552026/consensi.fa'
+repeatmodeler_env: repeatmodeler2
+repeatmasker_env: assembly
+repeatmasker_parallel_jobs: 8
+
