@@ -1,6 +1,6 @@
-# Quy trình lắp ráp và chú giải hệ gen Cyrto
+# Quy trình lắp ráp và chú giải hệ gen 
 
-Quy trình Snakemake phục vụ lắp ráp và chú giải hệ gen loài *Cyrtodactylus gialaiensis* từ dữ liệu đọc dài PacBio HiFi. Quy trình kết hợp lắp ráp hệ gen, nhận diện trình tự lặp, dự đoán cấu trúc gene và chú giải chức năng protein trên hạ tầng tính toán hiệu năng cao (HPC).
+Quy trình Snakemake phục vụ lắp ráp và chú giải hệ gen loài từ dữ liệu đọc dài PacBio HiFi. Quy trình kết hợp lắp ráp hệ gen, nhận diện trình tự lặp, dự đoán cấu trúc gene và chú giải chức năng protein trên hạ tầng tính toán hiệu năng cao (HPC).
 
 ## Tổng quan quy trình
 
